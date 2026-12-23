@@ -326,9 +326,37 @@
   .diff-del { background: #fdecec; color: #8f1f1f; }
   .diff-hunk { color: var(--blue-fg); }
   .diff-meta { color: var(--muted); }
-  .md-diff-preview { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
-  .md-preview-col { min-width: 0; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; background: #fff; max-height: 520px; overflow: auto; }
-  .md-preview-col h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .md-diff-preview { margin-top: 8px; }
+  .md-diff-unified {
+    min-width: 0; border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px 12px; background: #fff; max-height: 520px; overflow: auto;
+  }
+  .md-diff-unified .markdown-body > :first-child { margin-top: 0; }
+  .md-diff-unified .markdown-body > :last-child { margin-bottom: 0; }
+  .md-diff-block {
+    position: relative; margin: 6px 0; padding: 3px 8px 3px 22px;
+    border-radius: 4px; border-left: 3px solid;
+  }
+  .md-diff-block-del { background: #fdecec; border-left-color: #c0392b; }
+  .md-diff-block-add { background: #e6f6ea; border-left-color: #2e7d32; }
+  .md-diff-block::before {
+    position: absolute; left: 6px; top: 3px; font-family: var(--mono);
+    font-weight: 700; font-size: 12px;
+  }
+  .md-diff-block-del::before { content: "−"; color: #8f1f1f; }
+  .md-diff-block-add::before { content: "+"; color: #135c2f; }
+  .md-diff-block > :first-child { margin-top: 0; }
+  .md-diff-block > :last-child { margin-bottom: 0; }
+  .md-diff-del-inline {
+    background: #fdecec; color: #8f1f1f; text-decoration: line-through;
+    border-radius: 2px; padding: 0 1px;
+  }
+  .md-diff-add-inline {
+    background: #e6f6ea; color: #135c2f; text-decoration: none;
+    border-radius: 2px; padding: 0 1px;
+  }
+  .md-diff-li-del { background: #fdecec; color: #8f1f1f; }
+  .md-diff-li-add { background: #e6f6ea; color: #135c2f; }
   @media (max-width: 1050px) {
     main { flex-direction: column; gap: 16px; }
     .preview-pane { position: static; max-width: none; width: 100%; max-height: none; }
@@ -337,7 +365,6 @@
     .import-layout { flex-direction: column; gap: 14px; }
     .import-tree-pane { flex: none; width: 100%; max-width: none; max-height: 360px; }
     .import-diff-wrap { max-height: 70vh; }
-    .md-diff-preview { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -783,17 +810,229 @@ function renderUnitDiff(u) {
   return h("div", { class: "muted" }, "Изменений нет.");
 }
 
+function mdDiffChildNodes(parent) {
+  const out = [];
+  const isRoot = parent.classList && parent.classList.contains("markdown-body");
+  for (const node of parent.childNodes) {
+    if (node.nodeType === 3) {
+      if (!node.textContent) continue;
+      if (!node.textContent.trim() && (isRoot || parent.tagName === "BLOCKQUOTE")) continue;
+    }
+    out.push(node);
+  }
+  return out;
+}
+
+function mdNodeKey(node) {
+  if (node.nodeType === 3) return "T:" + node.textContent;
+  if (node.nodeType === 1) return "E:" + node.outerHTML;
+  return "X:" + node.nodeType;
+}
+
+function lcsOps(a, b, keyFn = (x) => x) {
+  const ops = [];
+  let start = 0;
+  while (start < a.length && start < b.length && keyFn(a[start]) === keyFn(b[start])) {
+    ops.push({ type: "eq", a: a[start], b: b[start] });
+    start++;
+  }
+  let endA = a.length;
+  let endB = b.length;
+  const suffix = [];
+  while (endA > start && endB > start && keyFn(a[endA - 1]) === keyFn(b[endB - 1])) {
+    endA--;
+    endB--;
+    suffix.push({ type: "eq", a: a[endA], b: b[endB] });
+  }
+  const A = a.slice(start, endA);
+  const B = b.slice(start, endB);
+  const m = A.length;
+  const n = B.length;
+  const dp = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = keyFn(A[i]) === keyFn(B[j])
+        ? dp[i + 1][j + 1] + 1
+        : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (keyFn(A[i]) === keyFn(B[j])) {
+      ops.push({ type: "eq", a: A[i], b: B[j] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ type: "del", a: A[i] });
+      i++;
+    } else {
+      ops.push({ type: "add", b: B[j] });
+      j++;
+    }
+  }
+  while (i < m) ops.push({ type: "del", a: A[i++] });
+  while (j < n) ops.push({ type: "add", b: B[j++] });
+  for (let k = suffix.length - 1; k >= 0; k--) ops.push(suffix[k]);
+  return ops;
+}
+
+const MD_DIFF_BLOCK_TAGS = new Set([
+  "P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "BLOCKQUOTE", "PRE", "HR",
+]);
+
+function mdIsBlockNode(node) {
+  return node && node.nodeType === 1 && MD_DIFF_BLOCK_TAGS.has(node.tagName);
+}
+
+function mdCanPairNodes(oldNode, newNode) {
+  if (oldNode.nodeType === 3 && newNode.nodeType === 3) return true;
+  if (oldNode.nodeType !== 1 || newNode.nodeType !== 1) return false;
+  if (oldNode.tagName !== newNode.tagName) return false;
+  if (["IMG", "HR", "BR"].includes(oldNode.tagName)) return false;
+  if (oldNode.tagName === "A") {
+    return oldNode.getAttribute("href") === newNode.getAttribute("href");
+  }
+  return true;
+}
+
+function mdTextTokens(text) {
+  try {
+    return String(text).match(/[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]+/gu) || [];
+  } catch (e) {
+    return String(text).match(/\S+|\s+/g) || [];
+  }
+}
+
+function mdAppendTextDiff(oldText, newText, target) {
+  if (oldText === newText) {
+    target.appendChild(document.createTextNode(newText));
+    return;
+  }
+  const oldTokens = mdTextTokens(oldText);
+  const newTokens = mdTextTokens(newText);
+  let ops;
+  if (oldTokens.length * newTokens.length > 250000) {
+    if (oldText) target.appendChild(h("del", { class: "md-diff-del-inline" }, oldText));
+    if (newText) target.appendChild(h("ins", { class: "md-diff-add-inline" }, newText));
+    return;
+  }
+  ops = lcsOps(oldTokens, newTokens);
+  let curKind = null;
+  let curText = "";
+  const flush = () => {
+    if (!curText) return;
+    if (curKind === "eq") target.appendChild(document.createTextNode(curText));
+    else if (curKind === "del") target.appendChild(h("del", { class: "md-diff-del-inline" }, curText));
+    else target.appendChild(h("ins", { class: "md-diff-add-inline" }, curText));
+    curText = "";
+    curKind = null;
+  };
+  for (const op of ops) {
+    const kind = op.type === "eq" ? "eq" : op.type;
+    const text = op.type === "del" ? op.a : op.b;
+    if (kind === curKind) curText += text;
+    else {
+      flush();
+      curKind = kind;
+      curText = text;
+    }
+  }
+  flush();
+}
+
+function mdAppendUnpaired(node, target, kind) {
+  const isDel = kind === "del";
+  if (node.nodeType === 3) {
+    if (node.textContent) {
+      target.appendChild(h(isDel ? "del" : "ins", {
+        class: isDel ? "md-diff-del-inline" : "md-diff-add-inline",
+      }, node.textContent));
+    }
+    return;
+  }
+  if (node.nodeType !== 1) return;
+  if (target.tagName === "UL" || target.tagName === "OL") {
+    if (node.tagName === "LI") {
+      const li = node.cloneNode(true);
+      li.classList.add(isDel ? "md-diff-li-del" : "md-diff-li-add");
+      target.appendChild(li);
+      return;
+    }
+  }
+  if (mdIsBlockNode(node)) {
+    const wrap = h("div", { class: "md-diff-block " + (isDel ? "md-diff-block-del" : "md-diff-block-add") });
+    wrap.appendChild(node.cloneNode(true));
+    target.appendChild(wrap);
+    return;
+  }
+  const wrap = h(isDel ? "del" : "ins", {
+    class: isDel ? "md-diff-del-inline" : "md-diff-add-inline",
+  });
+  wrap.appendChild(node.cloneNode(true));
+  target.appendChild(wrap);
+}
+
+function mdAppendPaired(oldNode, newNode, target) {
+  if (oldNode.nodeType === 3) {
+    mdAppendTextDiff(oldNode.textContent, newNode.textContent, target);
+    return;
+  }
+  const merged = newNode.cloneNode(false);
+  mdDiffNodeChildren(oldNode, newNode, merged);
+  target.appendChild(merged);
+}
+
+function mdDiffRuns(oldRun, newRun, target) {
+  let oi = 0;
+  let ni = 0;
+  while (oi < oldRun.length && ni < newRun.length) {
+    if (mdCanPairNodes(oldRun[oi], newRun[ni])) {
+      mdAppendPaired(oldRun[oi], newRun[ni], target);
+      oi++;
+      ni++;
+    } else {
+      mdAppendUnpaired(oldRun[oi], target, "del");
+      mdAppendUnpaired(newRun[ni], target, "add");
+      oi++;
+      ni++;
+    }
+  }
+  while (oi < oldRun.length) mdAppendUnpaired(oldRun[oi++], target, "del");
+  while (ni < newRun.length) mdAppendUnpaired(newRun[ni++], target, "add");
+}
+
+function mdDiffNodeChildren(oldParent, newParent, target) {
+  const oldNodes = mdDiffChildNodes(oldParent);
+  const newNodes = mdDiffChildNodes(newParent);
+  const ops = lcsOps(oldNodes, newNodes, mdNodeKey);
+  let i = 0;
+  while (i < ops.length) {
+    if (ops[i].type === "eq") {
+      target.appendChild(ops[i].b.cloneNode(true));
+      i++;
+      continue;
+    }
+    const oldRun = [];
+    const newRun = [];
+    while (i < ops.length && ops[i].type !== "eq") {
+      if (ops[i].type === "del") oldRun.push(ops[i].a);
+      else newRun.push(ops[i].b);
+      i++;
+    }
+    mdDiffRuns(oldRun, newRun, target);
+  }
+}
+
 function renderMarkdownDiffPreview(oldText, newText) {
-  return h("div", { class: "md-diff-preview" },
-    h("div", { class: "md-preview-col" },
-      h("h4", {}, "Сейчас"),
-      markdownNode(oldText || ""),
-    ),
-    h("div", { class: "md-preview-col" },
-      h("h4", {}, "Из ответа"),
-      markdownNode(newText || ""),
-    ),
-  );
+  const oldRoot = markdownNode(oldText || "");
+  const newRoot = markdownNode(newText || "");
+  const body = h("div", { class: "markdown-body md-diff-body" });
+  mdDiffNodeChildren(oldRoot, newRoot, body);
+  if (!body.childNodes.length) {
+    body.appendChild(h("div", { class: "muted" }, "Изменений нет."));
+  }
+  return h("div", { class: "md-diff-preview md-diff-unified" }, body);
 }
 
 // ---------------------------------------------------------------------------

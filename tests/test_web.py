@@ -97,6 +97,10 @@ def test_index_served(server: HttpClient):
     assert "import-diff-stats" in text
     assert "import-selection-summary" in text
     assert "mainUnitCharCount" in text
+    assert "mdDiffNodeChildren" in text
+    assert "md-diff-unified" in text
+    assert "md-diff-block-del" in text
+    assert "md-diff-add-inline" in text
     assert 'id="filters-btn"' in text
     assert 'id="filters-popover"' in text
     assert 'data-add-filter="status"' in text
