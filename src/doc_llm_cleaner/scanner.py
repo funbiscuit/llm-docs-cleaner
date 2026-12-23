@@ -1,0 +1,85 @@
+"""Обход файлов по конфигу и сборка единиц текста."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from .config import Config, SourceRule
+from .files import read_source
+from .globs import dir_can_be_pruned, match_any
+from .models import ScanResult, SourceError, Unit
+from .sources import extract_javadoc_units, extract_markdown_units
+
+
+def discover_files(config: Config) -> list[tuple[SourceRule, list[tuple[str, Path]]]]:
+    """Возвращает для каждого правила отсортированный список (rel_path, abs_path)."""
+    root = config.root
+    all_files: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir_path = Path(dirpath).relative_to(root)
+        rel_dir = "" if rel_dir_path == Path(".") else rel_dir_path.as_posix()
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            rel = f"{rel_dir}/{name}" if rel_dir else name
+            if dir_can_be_pruned(rel, config.exclude):
+                continue
+            kept.append(name)
+        dirnames[:] = kept
+        for name in sorted(filenames):
+            rel = f"{rel_dir}/{name}" if rel_dir else name
+            if match_any(rel, config.exclude):
+                continue
+            all_files.append(rel)
+    all_files.sort()
+
+    result: list[tuple[SourceRule, list[tuple[str, Path]]]] = []
+    for rule in config.sources:
+        matched: list[tuple[str, Path]] = []
+        for rel in all_files:
+            if not match_any(rel, rule.include):
+                continue
+            if rule.exclude and match_any(rel, rule.exclude):
+                continue
+            if config.exclude and match_any(rel, config.exclude):
+                continue
+            matched.append((rel, root / rel))
+        result.append((rule, matched))
+    return result
+
+
+def scan_workspace(config: Config) -> ScanResult:
+    scan = ScanResult()
+    seen_files: set[str] = set()
+    files_with_units: set[str] = set()
+    units_by_id: dict[str, Unit] = {}
+
+    for rule, files in discover_files(config):
+        include_private = bool(rule.options.get("include_private", True))
+        for rel, abs_path in files:
+            seen_files.add(rel)
+            try:
+                sf = read_source(abs_path, rel)
+            except SourceError as exc:
+                scan.warnings.append(str(exc))
+                continue
+            if rule.type == "markdown":
+                extracted = extract_markdown_units(sf)
+            elif rule.type == "javadoc":
+                extracted = extract_javadoc_units(rel, sf.text, include_private=include_private)
+            else:
+                continue
+            for unit in extracted:
+                files_with_units.add(rel)
+                prev = units_by_id.get(unit.id)
+                if prev is None:
+                    units_by_id[unit.id] = unit
+                elif prev.sha256 != unit.sha256 or prev.file != unit.file:
+                    scan.warnings.append(
+                        f"конфликт id {unit.id}: {prev.file} и {unit.file} (оставлен первый)"
+                    )
+
+    scan.units = sorted(units_by_id.values(), key=lambda u: (u.file, u.start_line, u.id))
+    scan.files_seen = len(seen_files)
+    scan.files_with_units = len(files_with_units)
+    return scan

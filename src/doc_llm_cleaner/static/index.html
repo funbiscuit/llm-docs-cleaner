@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>doc-llm-cleaner</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --border: #d8dce3;
+    --text: #1d2430;
+    --muted: #6b7484;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --ok-bg: #e7f6ec;
+    --ok-fg: #186a3b;
+    --warn-bg: #fff5db;
+    --warn-fg: #8a5a00;
+    --err-bg: #fdeaea;
+    --err-fg: #a12626;
+    --blue-bg: #e8f0fe;
+    --blue-fg: #1d4ed8;
+    --purple-bg: #f0e8fd;
+    --purple-fg: #6b21a8;
+    --gray-bg: #eef0f3;
+    --gray-fg: #5b6472;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+    color: var(--text);
+    background: var(--bg);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 12px 20px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  header h1 { margin: 0; font-size: 17px; font-weight: 650; }
+  #meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  #meta code { font-family: var(--mono); color: var(--text); }
+  .spacer { flex: 1; }
+  button {
+    padding: 7px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: #b8c0cc; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  input[type="search"], input[type="text"], select {
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font: inherit;
+    background: var(--panel);
+    color: var(--text);
+  }
+  input[type="search"] { min-width: 260px; flex: 1; }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    padding: 12px 20px 6px;
+  }
+  .toolbar label.inline { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+  #selection-info { color: var(--muted); }
+  #warnings, #export-result, #apply-result { padding: 0 20px; }
+  .notice { margin: 8px 0; padding: 8px 12px; border-radius: 6px; }
+  .notice.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .notice.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .notice.err { background: var(--err-bg); color: var(--err-fg); }
+  .notice a { color: inherit; font-weight: 600; }
+  main {
+    display: flex;
+    gap: 16px;
+    padding: 10px 20px;
+    align-items: flex-start;
+  }
+  .list-pane {
+    flex: 1 1 720px;
+    min-width: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: auto;
+    max-height: calc(100vh - 170px);
+  }
+  .preview-pane {
+    flex: 1 0 420px;
+    max-width: 560px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    position: sticky;
+    top: 70px;
+    max-height: calc(100vh - 170px);
+    overflow: auto;
+  }
+  .preview-pane h2 { margin: 0 0 10px; font-size: 15px; word-break: break-all; }
+  .preview-pane h3 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { position: sticky; top: 0; background: #fafbfc; font-weight: 600; font-size: 12px; color: var(--muted); white-space: nowrap; z-index: 1; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #f8fafd; }
+  tbody tr.focused { background: #eef4ff; }
+  tbody tr.stale { color: var(--muted); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cell-file { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+  .cell-anchor { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+  .cell-edited { white-space: nowrap; font-size: 12.5px; color: var(--muted); }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .status-new { background: var(--blue-bg); color: var(--blue-fg); }
+  .status-edited, .status-changed { background: var(--ok-bg); color: var(--ok-fg); }
+  .status-changed_after_edit, .status-conflict { background: var(--warn-bg); color: var(--warn-fg); }
+  .status-stale, .status-unchanged, .status-unknown, .status-mismatch, .status-not_found, .status-invalid { background: var(--gray-bg); color: var(--gray-fg); }
+  .status-invalid, .status-unknown, .status-mismatch { background: var(--err-bg); color: var(--err-fg); }
+  .muted { color: var(--muted); }
+  .meta-list { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+  .meta-list dt { color: var(--muted); }
+  .meta-list dd { margin: 0; word-break: break-all; font-family: var(--mono); font-size: 12.5px; }
+  .history-list { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); }
+  pre.unit-text, pre.diff {
+    margin: 0;
+    padding: 10px 12px;
+    background: #f7f8fa;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 420px;
+    overflow: auto;
+  }
+  .diff-add { background: #e6f6ea; color: #135c2f; }
+  .diff-del { background: #fdecec; color: #8f1f1f; }
+  .diff-hunk { color: var(--blue-fg); }
+  .diff-meta { color: var(--muted); }
+  .import-pane {
+    margin: 10px 20px 30px;
+    padding: 14px 16px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .import-pane h2 { margin: 0 0 10px; font-size: 16px; }
+  .drop-zone {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 12px 14px;
+    border: 1.5px dashed #b9c2cf;
+    border-radius: 8px;
+    background: #fafbfc;
+  }
+  .drop-zone.dragover { border-color: var(--accent); background: #eef4ff; }
+  .drop-zone p { margin: 0; color: var(--muted); }
+  .import-summary { margin: 12px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .import-unit-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 10px 0;
+    background: #fcfcfd;
+  }
+  .import-unit-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .import-unit-head label { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+  .import-unit-meta { font-family: var(--mono); font-size: 12px; color: var(--muted); word-break: break-all; }
+  .import-unit-card pre.diff { margin-top: 8px; max-height: 260px; }
+  .import-actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>doc-llm-cleaner</h1>
+  <div id="meta"></div>
+  <div class="spacer"></div>
+  <button id="refresh-btn" title="Пересканировать файлы">Обновить</button>
+</header>
+<div id="warnings"></div>
+
+<section class="toolbar">
+  <input type="search" id="search" placeholder="Поиск по пути, anchor и тексту…">
+  <select id="kind-filter" title="Тип">
+    <option value="all">Все типы</option>
+    <option value="javadoc">javadoc</option>
+    <option value="markdown">markdown</option>
+  </select>
+  <select id="status-filter" title="Статус">
+    <option value="all">Все статусы</option>
+    <option value="new">новый</option>
+    <option value="edited">отредактирован</option>
+    <option value="changed_after_edit">изменён после правки</option>
+    <option value="stale">устарел</option>
+  </select>
+  <select id="sort-select" title="Сортировка">
+    <option value="path">Сортировка: путь</option>
+    <option value="size">Сортировка: размер</option>
+    <option value="edited">Сортировка: дата правки</option>
+    <option value="commit">Сортировка: commit</option>
+  </select>
+  <label class="inline"><input type="checkbox" id="select-all"> Выбрать все отфильтрованные</label>
+  <span id="selection-info">Выбрано: 0</span>
+  <button id="export-btn" class="primary" disabled>Экспортировать выбранное</button>
+</section>
+<div id="export-result"></div>
+
+<main>
+  <section class="list-pane">
+    <table id="units-table">
+      <thead>
+        <tr>
+          <th style="width: 28px;"></th>
+          <th>Файл</th>
+          <th>Тип</th>
+          <th>Anchor</th>
+          <th style="text-align:right;">Симв.</th>
+          <th>Статус</th>
+          <th>Последняя правка</th>
+        </tr>
+      </thead>
+      <tbody id="units-body"></tbody>
+    </table>
+    <div id="empty-note" class="muted" style="padding: 14px;" hidden>Ничего не найдено</div>
+  </section>
+  <aside class="preview-pane" id="preview">
+    <div class="muted">Выберите юнит слева, чтобы увидеть текст.</div>
+  </aside>
+</main>
+
+<section class="import-pane">
+  <h2>Импорт ответа LLM</h2>
+  <div id="drop-zone" class="drop-zone">
+    <p>Перетащите сюда изменённый <code>.md</code>-пакет или выберите файл.</p>
+    <input type="file" id="import-file" accept=".md,.txt,text/markdown,text/plain">
+  </div>
+  <div id="import-result"></div>
+  <div id="apply-result"></div>
+</section>
+
+<script>
+"use strict";
+
+const STATUS_LABELS = {
+  new: "новый",
+  edited: "отредактирован",
+  changed_after_edit: "изменён после правки",
+  stale: "устарел",
+  changed: "изменён",
+  unchanged: "без изменений",
+  conflict: "конфликт",
+  unknown: "неизвестный id",
+  mismatch: "несовпадение",
+  not_found: "не найден",
+  invalid: "ошибка",
+};
+
+const state = {
+  data: null,
+  units: [],
+  selected: new Set(),
+  focusedId: null,
+  importText: null,
+  importAnalysis: null,
+  accepted: new Set(),
+};
+
+const $ = (id) => document.getElementById(id);
+
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, "");
+    else if (v !== false && v !== null && v !== undefined) el.setAttribute(k, v);
+  }
+  for (const child of children) {
+    if (child === null || child === undefined) continue;
+    if (typeof child === "string" || typeof child === "number") {
+      el.appendChild(document.createTextNode(String(child)));
+    } else {
+      el.appendChild(child);
+    }
+  }
+  return el;
+}
+
+function shortSha(sha) {
+  return sha ? sha.slice(0, 10) : "—";
+}
+
+function formatEdited(u) {
+  if (!u.edited_at) return "";
+  const when = u.edited_at.replace("T", " ").slice(0, 16);
+  const commit = u.edited_commit ? shortSha(u.edited_commit) : "—";
+  return `${when} · ${commit}${u.dirty ? " · dirty" : ""}`;
+}
+
+async function jsonOrThrow(res) {
+  let data = null;
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) {
+    throw new Error((data && data.error) || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+async function load() {
+  try {
+    const res = await fetch("/api/units");
+    const data = await jsonOrThrow(res);
+    state.data = data;
+    state.units = [
+      ...data.units,
+      ...data.stale.map((u) => ({ ...u, stale: true })),
+    ];
+    const existing = new Set(state.units.filter((u) => !u.stale).map((u) => u.id));
+    for (const id of [...state.selected]) {
+      if (!existing.has(id)) state.selected.delete(id);
+    }
+    if (state.focusedId && !state.units.some((u) => u.id === state.focusedId)) {
+      state.focusedId = null;
+    }
+    renderMeta();
+    renderTable();
+    renderPreview();
+  } catch (e) {
+    $("meta").textContent = "Ошибка загрузки: " + e.message;
+  }
+}
+
+function renderMeta() {
+  const d = state.data;
+  const meta = $("meta");
+  meta.replaceChildren();
+  if (!d) return;
+  meta.appendChild(h("span", {}, "Корень: ", h("code", {}, d.root)));
+  const git = d.git || {};
+  if (git.is_repo && git.commit) {
+    meta.appendChild(h("span", {}, "Git: ", h("code", {}, `${git.branch || "detached"} @ ${shortSha(git.commit)}`)));
+  } else if (git.is_repo) {
+    meta.appendChild(h("span", {}, "Git: репозиторий без коммитов"));
+  } else {
+    meta.appendChild(h("span", {}, "Git: не репозиторий"));
+  }
+  meta.appendChild(h("span", {}, `Файлов: ${d.files.seen} (с текстами: ${d.files.with_units})`));
+  meta.appendChild(h("span", {}, `Юнитов: ${d.units.length}`));
+  if (d.stale.length) {
+    meta.appendChild(h("span", {}, `Устаревших: ${d.stale.length}`));
+  }
+  const warnBox = $("warnings");
+  warnBox.replaceChildren();
+  for (const w of d.warnings || []) {
+    warnBox.appendChild(h("div", { class: "notice warn" }, "Предупреждение: " + w));
+  }
+}
+
+function getFilters() {
+  return {
+    q: $("search").value.trim().toLowerCase(),
+    kind: $("kind-filter").value,
+    status: $("status-filter").value,
+    sort: $("sort-select").value,
+  };
+}
+
+function filteredUnits() {
+  const f = getFilters();
+  let list = state.units.filter((u) => {
+    if (f.kind !== "all" && u.kind !== f.kind) return false;
+    if (f.status !== "all" && u.status !== f.status) return false;
+    if (f.q) {
+      const hay = `${u.file}\n${u.anchor}\n${u.text}`.toLowerCase();
+      if (!hay.includes(f.q)) return false;
+    }
+    return true;
+  });
+  const byPath = (a, b) =>
+    a.file.localeCompare(b.file, "ru") ||
+    ((a.start_line ?? 0) - (b.start_line ?? 0)) ||
+    a.id.localeCompare(b.id);
+  if (f.sort === "size") {
+    list = list.slice().sort((a, b) => (b.size - a.size) || byPath(a, b));
+  } else if (f.sort === "edited") {
+    list = list.slice().sort((a, b) => {
+      const ta = a.edited_at || "";
+      const tb = b.edited_at || "";
+      if (ta !== tb) return tb.localeCompare(ta);
+      return byPath(a, b);
+    });
+  } else if (f.sort === "commit") {
+    list = list.slice().sort((a, b) => {
+      const ta = a.edited_commit || "";
+      const tb = b.edited_commit || "";
+      if (ta !== tb) return tb.localeCompare(ta);
+      return byPath(a, b);
+    });
+  } else {
+    list = list.slice().sort(byPath);
+  }
+  return list;
+}
+
+function renderTable() {
+  const tbody = $("units-body");
+  tbody.replaceChildren();
+  const units = filteredUnits();
+  $("empty-note").hidden = units.length > 0;
+  for (const u of units) {
+    const cb = h("input", { type: "checkbox" });
+    cb.checked = state.selected.has(u.id);
+    cb.disabled = !!u.stale;
+    cb.addEventListener("click", (e) => e.stopPropagation());
+    cb.addEventListener("change", () => {
+      if (cb.checked) state.selected.add(u.id);
+      else state.selected.delete(u.id);
+      updateSelectionUi();
+    });
+    const tr = h(
+      "tr",
+      { class: (state.focusedId === u.id ? "focused " : "") + (u.stale ? "stale" : "") },
+      h("td", {}, cb),
+      h("td", { class: "cell-file" }, u.file),
+      h("td", {}, u.kind),
+      h("td", { class: "cell-anchor" }, u.anchor || "файл целиком"),
+      h("td", { class: "num" }, String(u.size)),
+      h("td", {}, h("span", { class: "badge status-" + u.status }, STATUS_LABELS[u.status] || u.status)),
+      h("td", { class: "cell-edited" }, formatEdited(u)),
+    );
+    tr.addEventListener("click", () => {
+      state.focusedId = u.id;
+      renderTable();
+      renderPreview();
+    });
+    tbody.appendChild(tr);
+  }
+  updateSelectionUi();
+}
+
+function updateSelectionUi() {
+  const visible = filteredUnits().filter((u) => !u.stale);
+  const selectedVisible = visible.filter((u) => state.selected.has(u.id)).length;
+  $("selection-info").textContent = `Выбрано: ${state.selected.size}`;
+  $("export-btn").disabled = state.selected.size === 0;
+  const all = $("select-all");
+  all.disabled = visible.length === 0;
+  all.checked = visible.length > 0 && selectedVisible === visible.length;
+  all.indeterminate = selectedVisible > 0 && selectedVisible < visible.length;
+}
+
+function renderPreview() {
+  const pane = $("preview");
+  pane.replaceChildren();
+  const u = state.units.find((x) => x.id === state.focusedId);
+  if (!u) {
+    pane.appendChild(h("div", { class: "muted" }, "Выберите юнит слева, чтобы увидеть текст."));
+    return;
+  }
+  pane.appendChild(h("h2", {}, u.file));
+  const dl = h("dl", { class: "meta-list" });
+  const add = (k, v) => {
+    dl.appendChild(h("dt", {}, k));
+    dl.appendChild(h("dd", {}, v));
+  };
+  add("Тип", u.kind);
+  add("Anchor", u.anchor || "файл целиком");
+  add(
+    "Строки",
+    u.start_line !== null && u.start_line !== undefined
+      ? `${u.start_line + 1}–${u.end_line + 1}`
+      : "—",
+  );
+  add("Статус", STATUS_LABELS[u.status] || u.status);
+  add("SHA-256", u.sha256 || "—");
+  add("ID", u.id);
+  if (u.edited_at) {
+    add(
+      "Последняя правка",
+      `${u.edited_at}${u.edited_commit ? " · commit " + u.edited_commit.slice(0, 12) : ""}` +
+        (u.dirty ? " · файл уже был грязным" : ""),
+    );
+  }
+  pane.appendChild(dl);
+
+  if (u.history && u.history.length) {
+    pane.appendChild(h("h3", {}, "История"));
+    const ul = h("ul", { class: "history-list" });
+    for (const hist of u.history) {
+      ul.appendChild(
+        h(
+          "li",
+          {},
+          `${hist.at} · commit ${hist.commit ? hist.commit.slice(0, 10) : "—"}` +
+            (hist.export_id ? ` · ${hist.export_id}` : ""),
+        ),
+      );
+    }
+    pane.appendChild(ul);
+  }
+
+  pane.appendChild(h("h3", {}, "Текст"));
+  pane.appendChild(h("pre", { class: "unit-text" }, u.text));
+}
+
+async function doExport() {
+  const ids = [...state.selected];
+  if (!ids.length) return;
+  const box = $("export-result");
+  box.replaceChildren(h("div", { class: "muted" }, "Экспортирую…"));
+  try {
+    const res = await fetch("/api/exports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    const data = await jsonOrThrow(res);
+    box.replaceChildren();
+    box.appendChild(
+      h(
+        "div",
+        { class: "notice ok" },
+        `Пакет ${data.export_id} готов: юнитов ${data.unit_ids.length}, ${data.chars} символов. `,
+        h("a", { href: data.download_url, download: data.filename }, `Скачать ${data.filename}`),
+      ),
+    );
+    if (data.warning) {
+      box.appendChild(h("div", { class: "notice warn" }, data.warning));
+    }
+  } catch (e) {
+    box.replaceChildren(h("div", { class: "notice err" }, "Ошибка экспорта: " + e.message));
+  }
+}
+
+function renderDiff(diff) {
+  const pre = h("pre", { class: "diff" });
+  if (!diff) return pre;
+  for (const line of diff.split("\n")) {
+    let cls = "";
+    if (line.startsWith("+++") || line.startsWith("---")) cls = "diff-meta";
+    else if (line.startsWith("@@")) cls = "diff-hunk";
+    else if (line.startsWith("+")) cls = "diff-add";
+    else if (line.startsWith("-")) cls = "diff-del";
+    pre.appendChild(h("span", { class: cls }, line + "\n"));
+  }
+  return pre;
+}
+
+async function analyzeFile(file) {
+  const box = $("import-result");
+  $("apply-result").replaceChildren();
+  box.replaceChildren(h("div", { class: "muted" }, "Анализирую пакет…"));
+  let text;
+  try {
+    text = await file.text();
+  } catch (e) {
+    box.replaceChildren(h("div", { class: "notice err" }, "Не удалось прочитать файл: " + e.message));
+    return;
+  }
+  state.importText = text;
+  state.importAnalysis = null;
+  state.accepted = new Set();
+  try {
+    const res = await fetch("/api/imports/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "text/markdown; charset=utf-8" },
+      body: text,
+    });
+    const data = await jsonOrThrow(res);
+    state.importAnalysis = data;
+    for (const u of data.units) {
+      if (u.default_accept) state.accepted.add(u.id);
+    }
+    renderImport();
+  } catch (e) {
+    box.replaceChildren(h("div", { class: "notice err" }, "Ошибка разбора: " + e.message));
+  }
+}
+
+function renderImport() {
+  const box = $("import-result");
+  box.replaceChildren();
+  const a = state.importAnalysis;
+  if (!a) return;
+
+  const summary = h("div", { class: "import-summary" });
+  if (a.export_id) {
+    summary.appendChild(
+      h(
+        "span",
+        { class: "badge " + (a.export_known ? "status-edited" : "status-changed_after_edit") },
+        `экспорт ${a.export_id}${a.export_known ? "" : " (не найден в состоянии)"}`,
+      ),
+    );
+  }
+  for (const [status, label] of Object.entries({
+    changed: "изменено",
+    unchanged: "без изменений",
+    conflict: "конфликтов",
+    invalid: "ошибок",
+    not_found: "не найдено",
+    unknown: "неизвестных",
+    mismatch: "несовпадений",
+  })) {
+    const n = (a.counts && a.counts[status]) || 0;
+    if (n > 0) {
+      summary.appendChild(h("span", { class: "badge status-" + status }, `${label}: ${n}`));
+    }
+  }
+  box.appendChild(summary);
+
+  for (const e of a.errors || []) {
+    box.appendChild(h("div", { class: "notice err" }, "Ошибка разбора: " + e));
+  }
+  for (const w of a.warnings || []) {
+    box.appendChild(h("div", { class: "notice warn" }, "Предупреждение: " + w));
+  }
+  if (a.missing_ids && a.missing_ids.length) {
+    box.appendChild(
+      h("div", { class: "notice warn" }, "Не вернулись в ответе: " + a.missing_ids.join(", ")),
+    );
+  }
+
+  if (!a.units.length) {
+    box.appendChild(h("div", { class: "muted" }, "В пакете не найдено ни одного блока."));
+    return;
+  }
+
+  for (const u of a.units) {
+    const canAccept = u.status === "changed";
+    const cb = h("input", { type: "checkbox" });
+    cb.checked = state.accepted.has(u.id);
+    cb.disabled = !canAccept;
+    cb.addEventListener("change", () => {
+      if (cb.checked) state.accepted.add(u.id);
+      else state.accepted.delete(u.id);
+      updateApplyButton();
+    });
+    const head = h(
+      "div",
+      { class: "import-unit-head" },
+      h("label", {}, cb, u.anchor || "файл целиком"),
+      h("span", { class: "badge status-" + u.status }, STATUS_LABELS[u.status] || u.status),
+      h("span", { class: "import-unit-meta" }, `${u.file} · ${u.kind} · ${u.id}`),
+    );
+    const card = h("div", { class: "import-unit-card" }, head);
+    if (u.message) {
+      card.appendChild(h("div", { class: "notice " + (u.status === "conflict" ? "warn" : "err") }, u.message));
+    }
+    if (u.diff) {
+      card.appendChild(renderDiff(u.diff));
+    }
+    box.appendChild(card);
+  }
+
+  const actions = h("div", { class: "import-actions" });
+  const applyBtn = h("button", { class: "primary", id: "apply-btn" }, "Применить выбранные");
+  applyBtn.addEventListener("click", doApply);
+  const resetBtn = h("button", {}, "Закрыть");
+  resetBtn.addEventListener("click", () => {
+    state.importText = null;
+    state.importAnalysis = null;
+    state.accepted = new Set();
+    box.replaceChildren();
+    $("apply-result").replaceChildren();
+    $("import-file").value = "";
+  });
+  actions.appendChild(applyBtn);
+  actions.appendChild(resetBtn);
+  box.appendChild(actions);
+  updateApplyButton();
+}
+
+function updateApplyButton() {
+  const btn = $("apply-btn");
+  if (!btn) return;
+  btn.disabled = state.accepted.size === 0;
+  btn.textContent = `Применить выбранные (${state.accepted.size})`;
+}
+
+async function doApply() {
+  const accept = [...state.accepted];
+  if (!accept.length || !state.importText) return;
+  const out = $("apply-result");
+  out.replaceChildren(h("div", { class: "muted" }, "Применяю…"));
+  try {
+    const res = await fetch("/api/imports/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bundle: state.importText, accept }),
+    });
+    const report = await jsonOrThrow(res);
+    out.replaceChildren();
+    const okBox = h(
+      "div",
+      { class: "notice ok" },
+      `Применено юнитов: ${report.applied.length}, файлов: ${report.files_written.length}.` +
+        (report.commit ? ` Commit: ${shortSha(report.commit)}.` : "") +
+        ` Время: ${report.timestamp}.`,
+    );
+    out.appendChild(okBox);
+    for (const s of report.skipped || []) {
+      out.appendChild(
+        h("div", { class: "notice warn" }, `Пропущено ${s.id} [${STATUS_LABELS[s.status] || s.status}]: ${s.message}`),
+      );
+    }
+    for (const e of report.errors || []) {
+      out.appendChild(h("div", { class: "notice err" }, "Ошибка: " + e));
+    }
+    state.accepted = new Set();
+    renderImport();
+    await load();
+  } catch (e) {
+    out.replaceChildren(h("div", { class: "notice err" }, "Ошибка применения: " + e.message));
+  }
+}
+
+function wireEvents() {
+  $("refresh-btn").addEventListener("click", load);
+  $("search").addEventListener("input", () => { renderTable(); updateSelectionUi(); });
+  $("kind-filter").addEventListener("change", () => { renderTable(); updateSelectionUi(); });
+  $("status-filter").addEventListener("change", () => { renderTable(); updateSelectionUi(); });
+  $("sort-select").addEventListener("change", renderTable);
+  $("select-all").addEventListener("change", (e) => {
+    const visible = filteredUnits().filter((u) => !u.stale);
+    if (e.target.checked) {
+      for (const u of visible) state.selected.add(u.id);
+    } else {
+      for (const u of visible) state.selected.delete(u.id);
+    }
+    renderTable();
+  });
+  $("export-btn").addEventListener("click", doExport);
+  $("import-file").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) analyzeFile(file);
+  });
+  const dz = $("drop-zone");
+  dz.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dz.classList.add("dragover");
+  });
+  dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+  dz.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dz.classList.remove("dragover");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) analyzeFile(file);
+  });
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  wireEvents();
+  load();
+});
+</script>
+</body>
+</html>
