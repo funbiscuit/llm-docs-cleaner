@@ -1,0 +1,16 @@
+schema = 1
+
+state = ".textedit/state.toml"
+exports_dir = ".textedit/exports"
+
+exclude = ["**/.git/**", "**/build/**", "**/node_modules/**", ".textedit/**"]
+
+[[source]]
+type = "markdown"
+include = ["README.md", "docs/**/*.md"]
+
+[[source]]
+type = "javadoc"
+include = ["src/**/*.java"]
+exclude = ["**/generated/**"]
+include_private = true
