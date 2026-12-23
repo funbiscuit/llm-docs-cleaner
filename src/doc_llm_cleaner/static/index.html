@@ -162,6 +162,14 @@
   .chunk-content[hidden] { display: none !important; }
   .chunk-body { padding: 10px 12px; }
   .chunk-body .sub-toggle { margin: 0 0 8px; }
+  .direct-file-content { padding-top: 10px; }
+  .direct-file-content .sub-toggle { margin: 0 0 8px; }
+  .direct-file-content > .chunk-details { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
+  .diff-stats { display: inline-flex; gap: 4px; align-items: center; font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
+  .diff-stat-add { color: #135c2f; background: #e6f6ea; padding: 1px 5px; border-radius: 6px; }
+  .diff-stat-del { color: #8f1f1f; background: #fdecec; padding: 1px 5px; border-radius: 6px; }
+  .toolbar-summary { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .toolbar-summary.selection-summary { color: var(--text); font-weight: 600; }
   .chunk-details { padding: 6px 12px; background: #fcfcfd; border-bottom: 1px solid var(--border); }
   .chunk-details > summary { cursor: pointer; color: var(--muted); font-size: 12px; user-select: none; }
   .chunk-details[open] > summary { margin-bottom: 8px; }
@@ -440,6 +448,64 @@ function pluralRu(n, one, few, many) {
 
 function chunksCountLabel(n) {
   return `${n} ${pluralRu(n, "чанк", "чанка", "чанков")}`;
+}
+
+function mainUnitCharCount(u) {
+  if (typeof u.size === "number") return u.size;
+  return (u.text || "").length;
+}
+
+function importUnitCharCount(u) {
+  return (u.new_text || "").length;
+}
+
+function diffStatsFromUnit(u) {
+  let added = 0;
+  let removed = 0;
+  if (Array.isArray(u.diff_chunks) && u.diff_chunks.length) {
+    for (const chunk of u.diff_chunks) {
+      for (const line of chunk.lines || []) {
+        const len = String(line.text || "").length;
+        if (line.kind === "add") added += len;
+        else if (line.kind === "del") removed += len;
+      }
+    }
+    return { added, removed };
+  }
+  if (typeof u.diff === "string" && u.diff) {
+    for (const raw of u.diff.split("\n")) {
+      if (raw.startsWith("+++") || raw.startsWith("---")) continue;
+      if (raw.startsWith("+")) added += raw.length - 1;
+      else if (raw.startsWith("-")) removed += raw.length - 1;
+    }
+  }
+  return { added, removed };
+}
+
+function sumDiffStats(units) {
+  let added = 0;
+  let removed = 0;
+  for (const u of units) {
+    const stats = diffStatsFromUnit(u);
+    added += stats.added;
+    removed += stats.removed;
+  }
+  return { added, removed };
+}
+
+function diffStatsNode(stats) {
+  return h("span", { class: "diff-stats", title: "Добавлено и удалено символов" },
+    h("span", { class: "diff-stat-add" }, `+${stats.added}`),
+    " ",
+    h("span", { class: "diff-stat-del" }, `−${stats.removed}`),
+    " симв.",
+  );
+}
+
+function formatFileSelection(selectableUnits, selectedSet, charsFn) {
+  const selectedUnits = selectableUnits.filter((u) => selectedSet.has(u.id));
+  const chars = selectedUnits.reduce((sum, u) => sum + charsFn(u), 0);
+  return `Выбрано: ${selectedUnits.length} из ${selectableUnits.length} · ${chars} симв.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1007,7 +1073,10 @@ function renderMainFile(node, depth, parent) {
 function updateSelectionUi() {
   const visible = filteredUnits().filter(isSelectableMainUnit);
   const selectedVisible = visible.filter((u) => state.selected.has(u.id)).length;
-  $("selection-info").textContent = `Выбрано: ${state.selected.size}`;
+  const selectedUnits = state.units.filter((u) => !u.stale && state.selected.has(u.id));
+  const selectedFiles = new Set(selectedUnits.map((u) => u.file)).size;
+  const selectedChars = selectedUnits.reduce((sum, u) => sum + mainUnitCharCount(u), 0);
+  $("selection-info").textContent = `Выбрано: ${state.selected.size} · файлов: ${selectedFiles} · символов: ${selectedChars}`;
   $("export-btn").disabled = state.selected.size === 0;
   const all = $("select-all");
   all.disabled = visible.length === 0;
@@ -1121,7 +1190,7 @@ function refreshMainPreviewHeaders() {
       cb.disabled = selectable.length === 0;
     }
     const info = block.querySelector(".file-selected-info");
-    if (info) info.textContent = `Выбрано: ${selectedCount} из ${selectable.length}`;
+    if (info) info.textContent = formatFileSelection(selectable, state.selected, mainUnitCharCount);
   }
 }
 
@@ -1202,12 +1271,58 @@ function renderMainFileBlock(fileNode, index) {
   head.appendChild(h("span", { class: "row-count" }, chunksCountLabel(fileNode.units.length)));
   const meta = h("span", { class: "row-meta" });
   meta.appendChild(statusSummary(fileNode.units));
-  meta.appendChild(h("span", { class: "file-selected-info" }, `Выбрано: ${selectedCount} из ${selectable.length}`));
+  meta.appendChild(h("span", { class: "file-selected-info" }, formatFileSelection(selectable, state.selected, mainUnitCharCount)));
   head.appendChild(meta);
   block.appendChild(head);
-  for (const u of fileNode.units) body.appendChild(renderMainUnitCard(u));
+  if (fileNode.units.length === 1 && fileNode.units[0].kind === "markdown") {
+    body.appendChild(renderMainWholeFile(fileNode.units[0]));
+  } else {
+    for (const u of fileNode.units) body.appendChild(renderMainUnitCard(u));
+  }
   block.appendChild(body);
   return block;
+}
+
+function makeMainUnitDetails(u) {
+  const details = h("details", { class: "chunk-details" });
+  details.appendChild(h("summary", {}, "Метаданные и история"));
+  details.appendChild(unitMetaList(u));
+  const hist = unitHistoryList(u);
+  if (hist) details.appendChild(hist);
+  return details;
+}
+
+function makeMainUnitBody(u) {
+  const body = h("div", { class: "chunk-body" });
+  if (u.kind === "markdown" && !u.stale) {
+    const modeToggle = h("div", { class: "sub-toggle" });
+    for (const [mode, label] of [["preview", "Превью"], ["source", "Исходник"]]) {
+      const btn = h("button", { type: "button", class: "small" + (state.previewMode === mode ? " active" : "") }, label);
+      btn.addEventListener("click", () => {
+        state.previewMode = mode;
+        renderPreview(true);
+      });
+      modeToggle.appendChild(btn);
+    }
+    body.appendChild(modeToggle);
+  }
+  if (u.stale) {
+    body.appendChild(h("div", { class: "muted" }, "Юнит отсутствует в файлах; доступна только история."));
+  } else if (!u.text) {
+    body.appendChild(h("div", { class: "muted" }, "Текст пуст."));
+  } else if (u.kind === "markdown" && state.previewMode === "preview") {
+    body.appendChild(markdownNode(u.text));
+  } else {
+    body.appendChild(h("pre", { class: "unit-text" }, u.text));
+  }
+  return body;
+}
+
+function renderMainWholeFile(u) {
+  const wrap = h("div", { class: "direct-file-content" });
+  wrap.appendChild(makeMainUnitDetails(u));
+  wrap.appendChild(makeMainUnitBody(u));
+  return wrap;
 }
 
 function renderMainUnitCard(u) {
@@ -1246,37 +1361,8 @@ function renderMainUnitCard(u) {
   }
   head.appendChild(meta);
   card.appendChild(head);
-
-  const details = h("details", { class: "chunk-details" });
-  details.appendChild(h("summary", {}, "Метаданные и история"));
-  details.appendChild(unitMetaList(u));
-  const hist = unitHistoryList(u);
-  if (hist) details.appendChild(hist);
-  content.appendChild(details);
-
-  const body = h("div", { class: "chunk-body" });
-  if (u.kind === "markdown" && !u.stale) {
-    const modeToggle = h("div", { class: "sub-toggle" });
-    for (const [mode, label] of [["preview", "Превью"], ["source", "Исходник"]]) {
-      const btn = h("button", { type: "button", class: "small" + (state.previewMode === mode ? " active" : "") }, label);
-      btn.addEventListener("click", () => {
-        state.previewMode = mode;
-        renderPreview(true);
-      });
-      modeToggle.appendChild(btn);
-    }
-    body.appendChild(modeToggle);
-  }
-  if (u.stale) {
-    body.appendChild(h("div", { class: "muted" }, "Юнит отсутствует в файлах; доступна только история."));
-  } else if (!u.text) {
-    body.appendChild(h("div", { class: "muted" }, "Текст пуст."));
-  } else if (u.kind === "markdown" && state.previewMode === "preview") {
-    body.appendChild(markdownNode(u.text));
-  } else {
-    body.appendChild(h("pre", { class: "unit-text" }, u.text));
-  }
-  content.appendChild(body);
+  content.appendChild(makeMainUnitDetails(u));
+  content.appendChild(makeMainUnitBody(u));
   card.appendChild(content);
   return card;
 }
@@ -1488,6 +1574,9 @@ function renderImport() {
   diffToolbar.appendChild(collapseFilesBtn);
   diffToolbar.appendChild(collapseChunksBtn);
   diffToolbar.appendChild(expandBtn);
+  diffToolbar.appendChild(h("span", { class: "spacer" }));
+  diffToolbar.appendChild(h("span", { class: "toolbar-summary", id: "import-diff-stats" }));
+  diffToolbar.appendChild(h("span", { class: "toolbar-summary selection-summary", id: "import-selection-summary" }));
   const diffWrap = h("div", { class: "import-diff-wrap" }, diffToolbar, diffPane);
   const resizer = h("div", {
     class: "pane-resizer", id: "import-resizer", role: "separator",
@@ -1614,11 +1703,27 @@ function renderImportFile(node, depth, parent) {
   parent.appendChild(row);
 }
 
+function updateImportSelectionSummary() {
+  const el = $("import-selection-summary");
+  if (!el) return;
+  const a = state.importAnalysis;
+  if (!a) {
+    el.textContent = "";
+    return;
+  }
+  const selectable = a.units.filter(isSelectableImportUnit);
+  const acceptedUnits = a.units.filter((u) => state.accepted.has(u.id));
+  const files = new Set(acceptedUnits.map((u) => u.file)).size;
+  const chars = acceptedUnits.reduce((sum, u) => sum + importUnitCharCount(u), 0);
+  el.textContent = `К применению: ${acceptedUnits.length} из ${selectable.length} · файлов: ${files} · символов: ${chars}`;
+}
+
 function updateImportApplyButton() {
   const btn = $("apply-btn");
   if (!btn) return;
   btn.disabled = state.accepted.size === 0;
   btn.textContent = `Применить выбранные (${state.accepted.size})`;
+  updateImportSelectionSummary();
 }
 
 function refreshImportPreviewHeaders() {
@@ -1636,7 +1741,7 @@ function refreshImportPreviewHeaders() {
       cb.disabled = selectable.length === 0;
     }
     const info = block.querySelector(".file-selected-info");
-    if (info) info.textContent = `Выбрано: ${selectedCount} из ${selectable.length}`;
+    if (info) info.textContent = formatFileSelection(selectable, state.accepted, importUnitCharCount);
   }
 }
 
@@ -1676,6 +1781,15 @@ function renderImportDiff(preserveScroll = false) {
   const files = collectFileNodes(tree);
   state.importPreviewFiles = files;
   setPreviewToolbarDisabled("import-preview", files.length > 0);
+  const statsEl = $("import-diff-stats");
+  if (statsEl) {
+    statsEl.replaceChildren();
+    const totalStats = sumDiffStats(files.flatMap((f) => f.units));
+    if (totalStats.added || totalStats.removed) {
+      statsEl.appendChild(h("span", {}, "Всего: "));
+      statsEl.appendChild(diffStatsNode(totalStats));
+    }
+  }
   if (!files.length) {
     pane.appendChild(h("div", { class: "muted" },
       state.importHideUnchanged
@@ -1730,13 +1844,58 @@ function renderImportFileBlock(fileNode, index) {
   if (kindLabel) head.appendChild(h("span", { class: "row-kind" }, kindLabel));
   head.appendChild(h("span", { class: "row-count" }, chunksCountLabel(fileNode.units.length)));
   const meta = h("span", { class: "row-meta" });
+  const fileStats = sumDiffStats(fileNode.units);
+  if (fileStats.added || fileStats.removed) meta.appendChild(diffStatsNode(fileStats));
   meta.appendChild(statusSummary(fileNode.units));
-  meta.appendChild(h("span", { class: "file-selected-info" }, `Выбрано: ${selectedCount} из ${selectable.length}`));
+  meta.appendChild(h("span", { class: "file-selected-info" }, formatFileSelection(selectable, state.accepted, importUnitCharCount)));
   head.appendChild(meta);
   block.appendChild(head);
-  for (const u of fileNode.units) body.appendChild(renderImportUnitBlock(u));
+  if (fileNode.units.length === 1 && fileNode.units[0].kind === "markdown") {
+    body.appendChild(renderImportWholeFile(fileNode.units[0]));
+  } else {
+    for (const u of fileNode.units) body.appendChild(renderImportUnitBlock(u));
+  }
   block.appendChild(body);
   return block;
+}
+
+function makeImportUnitBody(u) {
+  const body = h("div", { class: "chunk-body" });
+  if (u.status === "changed" || u.status === "conflict") {
+    if (u.kind === "markdown") {
+      const toggleBar = h("div", { class: "sub-toggle" });
+      const bDiff = h("button", { type: "button", class: "small" + (state.importViewMode === "diff" ? " active" : "") }, "Дифф");
+      const bPrev = h("button", { type: "button", class: "small" + (state.importViewMode === "preview" ? " active" : "") }, "Превью");
+      bDiff.addEventListener("click", () => { state.importViewMode = "diff"; renderImportDiff(true); });
+      bPrev.addEventListener("click", () => { state.importViewMode = "preview"; renderImportDiff(true); });
+      toggleBar.appendChild(bDiff);
+      toggleBar.appendChild(bPrev);
+      body.appendChild(toggleBar);
+      if (state.importViewMode === "preview") {
+        body.appendChild(renderMarkdownDiffPreview(u.old_text || "", u.new_text || ""));
+      } else {
+        body.appendChild(renderUnitDiff(u));
+      }
+    } else {
+      body.appendChild(renderUnitDiff(u));
+    }
+  } else if (u.status === "unchanged") {
+    body.appendChild(h("div", { class: "muted" }, "Содержимое не изменилось."));
+    if (u.new_text) body.appendChild(h("pre", { class: "unit-text" }, u.new_text));
+  } else if (u.new_text) {
+    body.appendChild(h("h4", { class: "muted" }, "Текст из ответа"));
+    body.appendChild(h("pre", { class: "unit-text" }, u.new_text));
+  }
+  return body;
+}
+
+function renderImportWholeFile(u) {
+  const wrap = h("div", { class: "direct-file-content" });
+  if (u.message) {
+    wrap.appendChild(h("div", { class: "notice " + (u.status === "conflict" ? "warn" : "err") }, u.message));
+  }
+  wrap.appendChild(makeImportUnitBody(u));
+  return wrap;
 }
 
 function renderImportUnitBlock(u) {
@@ -1766,6 +1925,8 @@ function renderImportUnitBlock(u) {
   head.appendChild(h("span", { class: "chunk-title", title: u.anchor || u.file }, unitLabel(u)));
   head.appendChild(h("span", { class: "row-kind" }, u.kind));
   const meta = h("span", { class: "row-meta" });
+  const stats = diffStatsFromUnit(u);
+  if (stats.added || stats.removed) meta.appendChild(diffStatsNode(stats));
   meta.appendChild(statusBadge(u.status));
   meta.appendChild(h("span", { class: "import-unit-meta", title: "ID чанка" }, u.id));
   head.appendChild(meta);
@@ -1774,34 +1935,7 @@ function renderImportUnitBlock(u) {
   if (u.message) {
     content.appendChild(h("div", { class: "notice " + (u.status === "conflict" ? "warn" : "err") }, u.message));
   }
-
-  const body = h("div", { class: "chunk-body" });
-  if (u.status === "changed" || u.status === "conflict") {
-    if (u.kind === "markdown") {
-      const toggleBar = h("div", { class: "sub-toggle" });
-      const bDiff = h("button", { type: "button", class: "small" + (state.importViewMode === "diff" ? " active" : "") }, "Дифф");
-      const bPrev = h("button", { type: "button", class: "small" + (state.importViewMode === "preview" ? " active" : "") }, "Превью");
-      bDiff.addEventListener("click", () => { state.importViewMode = "diff"; renderImportDiff(true); });
-      bPrev.addEventListener("click", () => { state.importViewMode = "preview"; renderImportDiff(true); });
-      toggleBar.appendChild(bDiff);
-      toggleBar.appendChild(bPrev);
-      body.appendChild(toggleBar);
-      if (state.importViewMode === "preview") {
-        body.appendChild(renderMarkdownDiffPreview(u.old_text || "", u.new_text || ""));
-      } else {
-        body.appendChild(renderUnitDiff(u));
-      }
-    } else {
-      body.appendChild(renderUnitDiff(u));
-    }
-  } else if (u.status === "unchanged") {
-    body.appendChild(h("div", { class: "muted" }, "Содержимое не изменилось."));
-    if (u.new_text) body.appendChild(h("pre", { class: "unit-text" }, u.new_text));
-  } else if (u.new_text) {
-    body.appendChild(h("h4", { class: "muted" }, "Текст из ответа"));
-    body.appendChild(h("pre", { class: "unit-text" }, u.new_text));
-  }
-  content.appendChild(body);
+  content.appendChild(makeImportUnitBody(u));
   block.appendChild(content);
   return block;
 }

@@ -91,6 +91,12 @@ def test_index_served(server: HttpClient):
     assert "preview-collapse-chunks-btn" in text
     assert "import-preview-collapse-files-btn" in text
     assert "import-preview-collapse-chunks-btn" in text
+    assert "direct-file-content" in text
+    assert "formatFileSelection" in text
+    assert "diffStatsFromUnit" in text
+    assert "import-diff-stats" in text
+    assert "import-selection-summary" in text
+    assert "mainUnitCharCount" in text
     assert "renderUnitRow(" not in text
     assert "renderImportUnitRow(" not in text
     assert "Превью" in text and "Исходник" in text
