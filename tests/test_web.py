@@ -67,13 +67,22 @@ def test_index_served(server: HttpClient):
     assert headers["Content-Type"].startswith("text/html")
     # кириллица не превратилась в \u-escape в статике
     assert "Скачать" in text
-    # дерево юнитов, дерево импорта, markdown-превью и diff-чанки
+    # деревья показывают только папки и файлы; чанки выбираются в предпросмотре
     assert 'id="units-tree"' in text
     assert "import-tree" in text
     assert "import-tree-pane" in text
     assert "markdown-body" in text
     assert "renderMarkdown" in text
     assert "renderDiffChunks" in text
+    assert "renderMainFile" in text
+    assert "renderImportFile" in text
+    assert "renderMainUnitCard" in text
+    assert "renderImportUnitBlock" in text
+    assert "expandSingleChildChain" in text
+    assert "preview-selected-count" in text
+    assert "import-selected-count" in text
+    assert "renderUnitRow(" not in text
+    assert "renderImportUnitRow(" not in text
     assert "Превью" in text and "Исходник" in text
 
 
