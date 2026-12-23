@@ -67,6 +67,14 @@ def test_index_served(server: HttpClient):
     assert headers["Content-Type"].startswith("text/html")
     # кириллица не превратилась в \u-escape в статике
     assert "Скачать" in text
+    # дерево юнитов, дерево импорта, markdown-превью и diff-чанки
+    assert 'id="units-tree"' in text
+    assert "import-tree" in text
+    assert "import-tree-pane" in text
+    assert "markdown-body" in text
+    assert "renderMarkdown" in text
+    assert "renderDiffChunks" in text
+    assert "Превью" in text and "Исходник" in text
 
 
 def test_units_api_and_detail(server: HttpClient, sample_ws: Workspace):
@@ -113,6 +121,10 @@ def test_export_download_analyze_apply_flow(server: HttpClient, sample_ws: Works
     assert by_id[readme["id"]]["status"] == "changed"
     assert by_id[guide["id"]]["status"] == "unchanged"
     assert analysis["counts"]["changed"] == 1
+    chunks = by_id[readme["id"]]["diff_chunks"]
+    assert chunks
+    added = [line for chunk in chunks for line in chunk["lines"] if line["kind"] == "add"]
+    assert any("Обновлено через web" in line["text"] for line in added)
 
     status, report = server.post_json(
         "/api/imports/apply", {"bundle": edited, "accept": [readme["id"]]}

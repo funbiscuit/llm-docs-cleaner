@@ -9,7 +9,7 @@ from .config import Config, SourceRule
 from .files import read_source
 from .globs import dir_can_be_pruned, match_any
 from .models import ScanResult, SourceError, Unit
-from .sources import extract_javadoc_units, extract_markdown_units
+from .sources import extract_docstring_units, extract_javadoc_units, extract_markdown_units
 
 
 def discover_files(config: Config) -> list[tuple[SourceRule, list[tuple[str, Path]]]]:
@@ -60,14 +60,16 @@ def scan_workspace(config: Config) -> ScanResult:
             seen_files.add(rel)
             try:
                 sf = read_source(abs_path, rel)
+                if rule.type == "markdown":
+                    extracted = extract_markdown_units(sf)
+                elif rule.type == "javadoc":
+                    extracted = extract_javadoc_units(rel, sf.text, include_private=include_private)
+                elif rule.type == "docstring":
+                    extracted = extract_docstring_units(rel, sf.text)
+                else:
+                    continue
             except SourceError as exc:
                 scan.warnings.append(str(exc))
-                continue
-            if rule.type == "markdown":
-                extracted = extract_markdown_units(sf)
-            elif rule.type == "javadoc":
-                extracted = extract_javadoc_units(rel, sf.text, include_private=include_private)
-            else:
                 continue
             for unit in extracted:
                 files_with_units.add(rel)

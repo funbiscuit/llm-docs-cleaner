@@ -48,6 +48,21 @@ class JavadocLayout:
 
 
 @dataclass(frozen=True)
+class DocstringLayout:
+    """Всё, что нужно, чтобы собрать Python-docstring обратно в файл."""
+
+    indent: str
+    prefix: str
+    quote: str
+    single_line: bool
+    first_on_opener: bool
+    logical_lines: tuple[str, ...]
+    raw_by_logical: tuple[str | None, ...]
+    opener_raw: str | None = None
+    closer_raw: str | None = None
+
+
+@dataclass(frozen=True)
 class Unit:
     id: str
     file: str
@@ -56,7 +71,7 @@ class Unit:
     text: str
     start_line: int  # 0-based, включительно
     end_line: int  # 0-based, включительно
-    layout: JavadocLayout | None = None
+    layout: JavadocLayout | DocstringLayout | None = None
 
     @property
     def sha256(self) -> str:

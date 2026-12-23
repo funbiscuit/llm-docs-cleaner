@@ -10,7 +10,8 @@ from typing import Any
 from .models import ConfigError
 
 DEFAULT_CONFIG_NAME = "textedit.toml"
-KNOWN_SOURCE_TYPES = ("markdown", "javadoc")
+KNOWN_SOURCE_TYPES = ("markdown", "javadoc", "docstring")
+SOURCE_TYPE_ALIASES = {"python": "docstring"}
 
 
 @dataclass
@@ -74,10 +75,11 @@ def load_config(path: str | Path) -> Config:
     for idx, raw in enumerate(raw_sources, start=1):
         if not isinstance(raw, dict):
             raise ConfigError(f"[[source]] #{idx}: ожидалась таблица")
-        src_type = raw.get("type")
+        raw_type = raw.get("type")
+        src_type = SOURCE_TYPE_ALIASES.get(raw_type, raw_type)
         if src_type not in KNOWN_SOURCE_TYPES:
             raise ConfigError(
-                f"[[source]] #{idx}: неизвестный тип {src_type!r}, "
+                f"[[source]] #{idx}: неизвестный тип {raw_type!r}, "
                 f"доступны: {', '.join(KNOWN_SOURCE_TYPES)}"
             )
         include = _str_list(raw.get("include"), f"source #{idx}.include")

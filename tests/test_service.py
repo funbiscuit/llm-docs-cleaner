@@ -16,6 +16,7 @@ from doc_llm_cleaner.models import ServiceError, text_sha256
 from doc_llm_cleaner.service import (
     analyze_import,
     apply_import,
+    build_diff_chunks,
     build_units_payload,
     create_export,
     get_export_path,
@@ -369,6 +370,44 @@ def test_javadoc_minimal_diff_in_file(sample_ws: Workspace):
     # код вне блока не тронут
     assert '        return "x";' in java
     assert java.count(" * Класс Foo.") == 1
+
+
+def test_build_diff_chunks_structure():
+    chunks = build_diff_chunks("один\nдва\nтри\nчетыре", "один\nДВА\nтри\nчетыре\nпять")
+    assert len(chunks) == 1
+    chunk = chunks[0]
+    assert chunk["header"].startswith("@@ -1,")
+    kinds = [line["kind"] for line in chunk["lines"]]
+    assert "del" in kinds and "add" in kinds and "equal" in kinds
+    add_lines = [line for line in chunk["lines"] if line["kind"] == "add"]
+    assert [(line["new_line"], line["text"]) for line in add_lines] == [
+        (2, "ДВА"),
+        (5, "пять"),
+    ]
+    del_lines = [line for line in chunk["lines"] if line["kind"] == "del"]
+    assert [(line["old_line"], line["text"]) for line in del_lines] == [(2, "два")]
+    equal_lines = [line for line in chunk["lines"] if line["kind"] == "equal"]
+    assert equal_lines[0]["old_line"] == 1 and equal_lines[0]["new_line"] == 1
+    assert build_diff_chunks("то же", "то же") == []
+
+
+def test_analysis_contains_diff_chunks(sample_ws: Workspace):
+    cfg = sample_ws.config()
+    payload = build_units_payload(cfg)
+    readme = unit_by_anchor(payload, "README.md", "")
+    guide = unit_by_anchor(payload, "docs/guide.md", "")
+    res = create_export(cfg, [readme["id"], guide["id"]])
+    bundle = replace_unit_text(res.bundle_text, readme["id"], "# Проект\n\nНовый текст")
+    analysis = analyze_import(cfg, bundle)
+    by_id = {u.id: u for u in analysis.units}
+    chunks = by_id[readme["id"]].diff_chunks
+    assert chunks
+    assert any(line["kind"] == "add" and "Новый текст" in line["text"] for c in chunks for line in c["lines"])
+    assert by_id[guide["id"]].diff_chunks == []
+    # в JSON-представлении чанки тоже есть
+    data = analysis.to_dict()
+    unit_data = [u for u in data["units"] if u["id"] == readme["id"]][0]
+    assert unit_data["diff_chunks"]
 
 
 def test_stale_state_entry_shown_in_payload(sample_ws: Workspace):

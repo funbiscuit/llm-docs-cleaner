@@ -86,6 +86,16 @@ def test_no_sources(tmp_path: Path):
         load_config(p)
 
 
+def test_docstring_type_and_python_alias(tmp_path: Path):
+    p = tmp_path / "textedit.toml"
+    p.write_text(
+        '[[source]]\ntype = "docstring"\ninclude = ["src/**/*.py"]\n'
+        '[[source]]\ntype = "python"\ninclude = ["tools/**/*.py"]\n'
+    )
+    cfg = load_config(p)
+    assert [s.type for s in cfg.sources] == ["docstring", "docstring"]
+
+
 def test_bad_toml(tmp_path: Path):
     p = tmp_path / "textedit.toml"
     p.write_text("schema = [")

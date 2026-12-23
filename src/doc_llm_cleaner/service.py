@@ -12,15 +12,19 @@ from .bundle import ParsedBundle, parse_bundle, render_bundle
 from .config import Config
 from .files import atomic_write_bytes, read_source, write_source
 from .gitinfo import file_is_dirty, get_git_info
-from .models import ServiceError, SourceError, Unit, text_sha256
+from .models import DocstringLayout, JavadocLayout, ServiceError, SourceError, Unit, text_sha256
 from .scanner import scan_workspace
 from .sources import (
     canonical_markdown_text,
+    canonicalize_docstring_text,
     canonicalize_javadoc_text,
+    extract_docstring_units,
     extract_javadoc_units,
     extract_markdown_units,
+    rebuild_docstring_block,
     rebuild_javadoc_block,
     render_markdown_text,
+    validate_docstring_text,
     validate_javadoc_text,
 )
 from .state import (
@@ -255,6 +259,57 @@ def make_diff(old: str, new: str) -> str:
     )
 
 
+def build_diff_chunks(old: str, new: str, context: int = 3) -> list[dict]:
+    """Структурированные diff-чанки (как в GitLab): заголовок хунка и строки."""
+    old_lines = old.split("\n")
+    new_lines = new.split("\n")
+    matcher = difflib.SequenceMatcher(a=old_lines, b=new_lines, autojunk=False)
+    chunks: list[dict] = []
+    for group in matcher.get_grouped_opcodes(context):
+        lines_out: list[dict] = []
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                for k in range(i2 - i1):
+                    lines_out.append(
+                        {
+                            "kind": "equal",
+                            "old_line": i1 + k + 1,
+                            "new_line": j1 + k + 1,
+                            "text": old_lines[i1 + k],
+                        }
+                    )
+            elif tag == "delete":
+                for k in range(i1, i2):
+                    lines_out.append(
+                        {"kind": "del", "old_line": k + 1, "new_line": None, "text": old_lines[k]}
+                    )
+            elif tag == "insert":
+                for k in range(j1, j2):
+                    lines_out.append(
+                        {"kind": "add", "old_line": None, "new_line": k + 1, "text": new_lines[k]}
+                    )
+            elif tag == "replace":
+                for k in range(i1, i2):
+                    lines_out.append(
+                        {"kind": "del", "old_line": k + 1, "new_line": None, "text": old_lines[k]}
+                    )
+                for k in range(j1, j2):
+                    lines_out.append(
+                        {"kind": "add", "old_line": None, "new_line": k + 1, "text": new_lines[k]}
+                    )
+        old_start = group[0][1] + 1
+        old_count = group[-1][2] - group[0][1]
+        new_start = group[0][3] + 1
+        new_count = group[-1][4] - group[0][3]
+        chunks.append(
+            {
+                "header": f"@@ -{old_start},{old_count} +{new_start},{new_count} @@",
+                "lines": lines_out,
+            }
+        )
+    return chunks
+
+
 @dataclass
 class ImportUnitResult:
     id: str
@@ -268,6 +323,7 @@ class ImportUnitResult:
     new_sha256: str | None = None
     message: str = ""
     diff: str = ""
+    diff_chunks: list[dict] = field(default_factory=list)
     default_accept: bool = False
 
     def to_dict(self) -> dict:
@@ -367,6 +423,28 @@ def analyze_import(config: Config, bundle_text: str) -> ImportAnalysis:
                     )
                 )
                 continue
+        elif pu.kind == "docstring":
+            new_text = canonicalize_docstring_text(pu.text)
+            if scan_unit is not None:
+                quote = (
+                    scan_unit.layout.quote
+                    if isinstance(scan_unit.layout, DocstringLayout)
+                    else '"""'
+                )
+                err = validate_docstring_text(new_text, quote)
+                if err is not None:
+                    results.append(
+                        ImportUnitResult(
+                            id=pu.id,
+                            file=pu.file,
+                            kind=pu.kind,
+                            anchor=pu.anchor,
+                            status="invalid",
+                            new_text=pu.text,
+                            message=err,
+                        )
+                    )
+                    continue
         elif pu.kind == "markdown":
             new_text = pu.text
         else:
@@ -415,6 +493,9 @@ def analyze_import(config: Config, bundle_text: str) -> ImportAnalysis:
             message = ""
 
         diff = make_diff(scan_unit.text, new_text) if status in ("changed", "conflict") else ""
+        chunks = (
+            build_diff_chunks(scan_unit.text, new_text) if status in ("changed", "conflict") else []
+        )
         results.append(
             ImportUnitResult(
                 id=pu.id,
@@ -428,6 +509,7 @@ def analyze_import(config: Config, bundle_text: str) -> ImportAnalysis:
                 new_sha256=new_sha,
                 message=message,
                 diff=diff,
+                diff_chunks=chunks,
                 default_accept=(status == "changed"),
             )
         )
@@ -573,12 +655,20 @@ def apply_import(
                 report.skipped.append(SkippedUnit(it.id, "not_found", "файл недоступен"))
             continue
 
-        if kind == "markdown":
-            fresh_by_id = {u.id: u for u in extract_markdown_units(sf)}
-        else:
-            fresh_by_id = {
-                u.id: u for u in extract_javadoc_units(rel_file, sf.text, include_private=True)
-            }
+        try:
+            if kind == "markdown":
+                fresh_by_id = {u.id: u for u in extract_markdown_units(sf)}
+            elif kind == "docstring":
+                fresh_by_id = {u.id: u for u in extract_docstring_units(rel_file, sf.text)}
+            else:
+                fresh_by_id = {
+                    u.id: u for u in extract_javadoc_units(rel_file, sf.text, include_private=True)
+                }
+        except SourceError as exc:
+            report.errors.append(str(exc))
+            for it in items:
+                report.skipped.append(SkippedUnit(it.id, "invalid", "не удалось разобрать файл"))
+            continue
 
         applicable: list[tuple[ImportUnitResult, Unit]] = []
         for it in items:
@@ -610,21 +700,52 @@ def apply_import(
         else:
             lines = sf.text.split("\n")
             for it, fu in sorted(applicable, key=lambda pair: pair[1].start_line, reverse=True):
-                assert fu.layout is not None
-                block_lines = rebuild_javadoc_block(fu.layout, it.new_text)
+                if kind == "docstring":
+                    if not isinstance(fu.layout, DocstringLayout):
+                        report.errors.append(
+                            f"{rel_file}: нет layout docstring для {it.id} — файл не изменён"
+                        )
+                        ok = False
+                        break
+                    block_lines = rebuild_docstring_block(fu.layout, it.new_text)
+                else:
+                    if not isinstance(fu.layout, JavadocLayout):
+                        report.errors.append(
+                            f"{rel_file}: нет layout javadoc для {it.id} — файл не изменён"
+                        )
+                        ok = False
+                        break
+                    block_lines = rebuild_javadoc_block(fu.layout, it.new_text)
                 lines[fu.start_line : fu.end_line + 1] = block_lines
-            modified = "\n".join(lines)
-            verify_units = {
-                u.id: u for u in extract_javadoc_units(rel_file, modified, include_private=True)
-            }
-            for it, _fu in applicable:
-                vu = verify_units.get(it.id)
-                if vu is None or vu.sha256 != it.new_sha256:
+            if ok:
+                modified = "\n".join(lines)
+                try:
+                    if kind == "docstring":
+                        verify_units = {
+                            u.id: u for u in extract_docstring_units(rel_file, modified)
+                        }
+                    else:
+                        verify_units = {
+                            u.id: u
+                            for u in extract_javadoc_units(
+                                rel_file, modified, include_private=True
+                            )
+                        }
+                except SourceError as exc:
                     report.errors.append(
-                        f"{rel_file}: проверка после сборки не прошла для {it.id} — файл не изменён"
+                        f"{rel_file}: проверка после сборки не прошла: {exc} — файл не изменён"
                     )
+                    verify_units = {}
                     ok = False
-                    break
+                if ok:
+                    for it, _fu in applicable:
+                        vu = verify_units.get(it.id)
+                        if vu is None or vu.sha256 != it.new_sha256:
+                            report.errors.append(
+                                f"{rel_file}: проверка после сборки не прошла для {it.id} — файл не изменён"
+                            )
+                            ok = False
+                            break
 
         if not ok:
             for it, _fu in applicable:
