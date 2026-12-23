@@ -78,9 +78,19 @@ def test_index_served(server: HttpClient):
     assert "renderImportFile" in text
     assert "renderMainUnitCard" in text
     assert "renderImportUnitBlock" in text
+    assert "renderMainFileBlock" in text
+    assert "renderImportFileBlock" in text
     assert "expandSingleChildChain" in text
-    assert "preview-selected-count" in text
-    assert "import-selected-count" in text
+    assert "main-resizer" in text
+    assert "import-resizer" in text
+    assert "setupResizer" in text
+    assert "preview-file-block" in text
+    assert "file-selected-info" in text
+    assert "collapse-toggle" in text
+    assert "preview-collapse-files-btn" in text
+    assert "preview-collapse-chunks-btn" in text
+    assert "import-preview-collapse-files-btn" in text
+    assert "import-preview-collapse-chunks-btn" in text
     assert "renderUnitRow(" not in text
     assert "renderImportUnitRow(" not in text
     assert "Превью" in text and "Исходник" in text
