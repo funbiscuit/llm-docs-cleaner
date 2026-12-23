@@ -59,6 +59,76 @@
   input[type="search"] { min-width: 240px; flex: 1; }
   label.inline { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
   .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 20px 6px; }
+  .filters-wrap { position: relative; display: inline-flex; }
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 34px; padding: 0; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel); color: var(--muted); cursor: pointer;
+  }
+  .icon-btn:hover { border-color: #b8c0cc; color: var(--text); }
+  .icon-btn.active { background: var(--blue-bg); border-color: #9db7f5; color: var(--blue-fg); }
+  .filter-count {
+    position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px;
+    border-radius: 8px; background: var(--accent); color: #fff; font-size: 10.5px;
+    line-height: 16px; text-align: center;
+  }
+  .filters-popover {
+    position: absolute; top: calc(100% + 8px); left: 0; z-index: 30;
+    width: min(560px, calc(100vw - 48px)); max-height: 75vh; overflow: auto;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(29, 36, 48, 0.18); padding: 12px;
+  }
+  .filters-popover-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .filters-add {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding-bottom: 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px;
+  }
+  .filters-list { display: flex; flex-direction: column; gap: 10px; }
+  .filters-empty { padding: 4px 0; }
+  .filter-card { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: #fcfcfd; }
+  .filter-card.off { opacity: 0.62; background: #f3f4f6; }
+  .filter-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .filter-switch {
+    width: 30px; height: 17px; border-radius: 9px; background: var(--muted);
+    border: none; cursor: pointer; position: relative; flex: 0 0 30px; padding: 0;
+  }
+  .filter-switch.on { background: var(--accent); }
+  .filter-switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px;
+    border-radius: 50%; background: #fff; transition: left 0.15s;
+  }
+  .filter-switch.on::after { left: 15px; }
+  .filter-card-name {
+    font: inherit; font-weight: 600; font-size: 12.5px; background: none; border: none;
+    padding: 0; color: var(--text); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .filter-card-name:hover { color: var(--accent); }
+  .filter-chev { font-size: 10px; color: var(--muted); }
+  .filter-remove-btn { padding: 2px 6px; font-size: 11.5px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); cursor: pointer; }
+  .filter-card-head .filter-remove-btn { margin-left: auto; min-width: 26px; }
+  .filter-edit {
+    border: 1px solid var(--accent); border-radius: 8px; background: #f4f7ff;
+    padding: 7px 9px; margin-top: 7px;
+  }
+  .filter-edit .filter-values { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .filter-edit .filter-values.commit-values {
+    flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 4px;
+    max-height: 220px; overflow: auto;
+  }
+  .filter-edit-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 7px; }
+  .filter-summary { margin-top: 5px; font-size: 12px; cursor: pointer; }
+  .filter-summary-list {
+    display: flex; flex-direction: column; gap: 3px; max-height: 150px; overflow: auto;
+  }
+  .filter-summary-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .filter-summary-chip {
+    display: inline-block; padding: 1px 7px; border-radius: 8px; background: var(--gray-bg);
+    color: var(--gray-fg); font-size: 11.5px; margin: 2px 4px 0 0;
+  }
+  .filter-option { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text); cursor: pointer; }
+  .filter-values.commit-values .filter-option { width: 100%; min-width: 0; }
+  .commit-short { font-family: var(--mono); color: var(--blue-fg); flex: 0 0 auto; }
+  .commit-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   #selection-info { color: var(--muted); }
   #warnings, #export-result, #apply-result { padding: 0 20px; }
   .notice { margin: 8px 0; padding: 8px 12px; border-radius: 6px; }
@@ -282,19 +352,25 @@
 
 <section class="toolbar">
   <input type="search" id="search" placeholder="Поиск по пути, anchor и тексту…">
-  <select id="kind-filter" title="Тип">
-    <option value="all">Все типы</option>
-    <option value="javadoc">javadoc</option>
-    <option value="docstring">docstring</option>
-    <option value="markdown">markdown</option>
-  </select>
-  <select id="status-filter" title="Статус">
-    <option value="all">Все статусы</option>
-    <option value="new">новый</option>
-    <option value="edited">отредактирован</option>
-    <option value="changed_after_edit">изменён после правки</option>
-    <option value="stale">устарел</option>
-  </select>
+  <div id="filters-wrap" class="filters-wrap">
+    <button id="filters-btn" class="icon-btn" type="button" title="Фильтры" aria-label="Фильтры" aria-haspopup="true" aria-expanded="false">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span id="filters-count" class="filter-count" hidden>0</span>
+    </button>
+    <div id="filters-popover" class="filters-popover" hidden>
+      <div class="filters-popover-head">
+        <strong>Фильтры</strong>
+        <button id="filters-close-btn" class="small" type="button" title="Закрыть" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="filters-add">
+        <span class="muted">Добавить:</span>
+        <button type="button" class="small" data-add-filter="status">+ Статус</button>
+        <button type="button" class="small" data-add-filter="kind">+ Тип файла</button>
+        <button type="button" class="small" data-add-filter="commit">+ Коммит</button>
+      </div>
+      <div id="filters-list" class="filters-list"></div>
+    </div>
+  </div>
   <select id="sort-select" title="Сортировка">
     <option value="path">Сортировка: путь</option>
     <option value="size">Сортировка: размер</option>
@@ -365,6 +441,8 @@ const state = {
   data: null,
   units: [],
   selected: new Set(),
+  filters: [],
+  filterEditing: new Set(),
   focusedFile: null,
   collapsed: new Set(),
   previewMode: "preview",
@@ -969,23 +1047,242 @@ function makeSectionToggle(collapsed, onToggle) {
 // Основное дерево юнитов
 // ---------------------------------------------------------------------------
 
+const FILTER_TYPES = {
+  status: { label: "Статус", values: ["new", "edited", "changed_after_edit", "stale"] },
+  kind: { label: "Тип файла", values: ["javadoc", "docstring", "markdown"] },
+  commit: { label: "Коммит и изменения" },
+};
+
+let nextFilterId = 1;
+
+function filterOptionItems(type) {
+  if (type === "status") {
+    return FILTER_TYPES.status.values.map((value) => ({ value, label: STATUS_LABELS[value] || value }));
+  }
+  if (type === "kind") {
+    return FILTER_TYPES.kind.values.map((value) => ({ value, label: value }));
+  }
+  if (type === "commit") {
+    const commits = (state.data && state.data.commits) || [];
+    return commits.map((c) => ({
+      value: c.hash,
+      short: c.short || c.hash.slice(0, 7),
+      subject: c.subject || "",
+      title: `${c.short || c.hash.slice(0, 7)} · ${c.date || ""}${c.author ? " · " + c.author : ""}`,
+    }));
+  }
+  return [];
+}
+
+function truncateSubject(text, limit = 72) {
+  const value = String(text || "");
+  if (value.length <= limit) return value;
+  return value.slice(0, limit - 1).trimEnd() + "…";
+}
+
+function updateFiltersBadge() {
+  const badge = $("filters-count");
+  const btn = $("filters-btn");
+  const pop = $("filters-popover");
+  if (!badge) return;
+  const active = state.filters.filter((f) => f.enabled && f.values.length > 0).length;
+  badge.hidden = active === 0;
+  badge.textContent = String(active);
+  if (btn) btn.classList.toggle("active", (pop && !pop.hidden) || active > 0);
+}
+
+function applyFiltersChanged() {
+  updateFiltersBadge();
+  renderTree();
+  renderPreview(true);
+}
+
+function addFilter(type) {
+  if (!FILTER_TYPES[type]) return;
+  const filter = { id: nextFilterId++, type, values: [], enabled: true };
+  state.filters.push(filter);
+  state.filterEditing.add(filter.id);
+  renderFilters();
+}
+
+function filterSummaryNode(filter) {
+  const options = filterOptionItems(filter.type);
+  if (!filter.values.length) {
+    return h("div", { class: "filter-summary" },
+      h("span", { class: "muted" }, filter.type === "commit" ? "все коммиты" : "все значения"));
+  }
+  if (filter.type === "commit") {
+    const byHash = new Map(options.map((o) => [o.value, o]));
+    const list = h("div", { class: "filter-summary-list" });
+    for (const hash of filter.values) {
+      const opt = byHash.get(hash);
+      const short = opt ? opt.short : hash.slice(0, 7);
+      const subject = opt ? truncateSubject(opt.subject) : "коммит не найден";
+      const title = opt ? `${opt.short} · ${opt.subject}\n${opt.title || ""}` : hash;
+      list.appendChild(h("div", { class: "filter-summary-row", title },
+        h("span", { class: "commit-short" }, short),
+        h("span", { class: "commit-subject" }, subject),
+      ));
+    }
+    return h("div", { class: "filter-summary" }, list);
+  }
+  const wrap = h("div", { class: "filter-summary" });
+  for (const value of filter.values) {
+    const opt = options.find((o) => o.value === value);
+    wrap.appendChild(h("span", { class: "filter-summary-chip" }, opt ? opt.label : value));
+  }
+  return wrap;
+}
+
+function renderFilterCard(filter) {
+  const editing = state.filterEditing.has(filter.id);
+  const card = h("div", { class: "filter-card" + (filter.enabled ? "" : " off") });
+  const head = h("div", { class: "filter-card-head" });
+  const sw = h("button", {
+    type: "button",
+    class: "filter-switch" + (filter.enabled ? " on" : ""),
+    title: filter.enabled ? "Выключить фильтр (без удаления)" : "Включить фильтр",
+    "aria-label": (filter.enabled ? "Выключить фильтр" : "Включить фильтр") + " " + FILTER_TYPES[filter.type].label,
+  });
+  sw.addEventListener("click", () => {
+    filter.enabled = !filter.enabled;
+    renderFilters();
+    applyFiltersChanged();
+  });
+  head.appendChild(sw);
+  const nameBtn = h("button", {
+    type: "button", class: "filter-card-name",
+    title: editing ? "Свернуть фильтр" : "Редактировать фильтр",
+  }, h("span", {}, FILTER_TYPES[filter.type].label), h("span", { class: "filter-chev" }, editing ? "▾" : "▸"));
+  nameBtn.addEventListener("click", () => {
+    if (state.filterEditing.has(filter.id)) state.filterEditing.delete(filter.id);
+    else state.filterEditing.add(filter.id);
+    renderFilters();
+  });
+  head.appendChild(nameBtn);
+  const remove = h("button", { type: "button", class: "filter-remove-btn", title: "Удалить фильтр" }, "✕");
+  remove.addEventListener("click", () => {
+    state.filters = state.filters.filter((f) => f.id !== filter.id);
+    state.filterEditing.delete(filter.id);
+    renderFilters();
+    applyFiltersChanged();
+  });
+  head.appendChild(remove);
+  card.appendChild(head);
+
+  if (editing) {
+    const edit = h("div", { class: "filter-edit" });
+    const valuesBox = h("div", { class: "filter-values" + (filter.type === "commit" ? " commit-values" : "") });
+    const options = filterOptionItems(filter.type);
+    if (!options.length) {
+      valuesBox.appendChild(h("div", { class: "muted" },
+        filter.type === "commit" ? "В git нет коммитов на текущей ветке." : "Нет доступных значений."));
+    } else {
+      for (const opt of options) {
+        const cb = h("input", { type: "checkbox" });
+        cb.checked = filter.values.includes(opt.value);
+        cb.addEventListener("change", () => {
+          if (cb.checked) {
+            if (!filter.values.includes(opt.value)) filter.values.push(opt.value);
+          } else {
+            filter.values = filter.values.filter((v) => v !== opt.value);
+          }
+          applyFiltersChanged();
+        });
+        if (filter.type === "commit") {
+          valuesBox.appendChild(h("label", { class: "filter-option", title: opt.title || opt.subject },
+            cb,
+            h("span", { class: "commit-short" }, opt.short),
+            h("span", { class: "commit-subject" }, truncateSubject(opt.subject)),
+          ));
+        } else {
+          valuesBox.appendChild(h("label", { class: "filter-option" }, cb, " ", h("span", {}, opt.label)));
+        }
+      }
+    }
+    edit.appendChild(valuesBox);
+    const actions = h("div", { class: "filter-edit-actions" });
+    const okBtn = h("button", { type: "button", class: "small primary", title: "Применить и свернуть фильтр" }, "ОК");
+    okBtn.addEventListener("click", () => {
+      state.filterEditing.delete(filter.id);
+      renderFilters();
+    });
+    actions.appendChild(okBtn);
+    edit.appendChild(actions);
+    card.appendChild(edit);
+  } else {
+    const summary = filterSummaryNode(filter);
+    summary.title = "Редактировать фильтр";
+    summary.addEventListener("click", () => {
+      state.filterEditing.add(filter.id);
+      renderFilters();
+    });
+    card.appendChild(summary);
+  }
+  return card;
+}
+
+function renderFilters() {
+  const list = $("filters-list");
+  if (!list) return;
+  list.replaceChildren();
+  updateFiltersBadge();
+  if (!state.filters.length) {
+    list.appendChild(h("div", { class: "muted filters-empty" }, "Фильтров нет. Добавьте фильтр кнопкой выше."));
+    return;
+  }
+  for (const filter of state.filters) list.appendChild(renderFilterCard(filter));
+}
+
+function toggleFiltersPopover(force) {
+  const pop = $("filters-popover");
+  const btn = $("filters-btn");
+  if (!pop || !btn) return;
+  const show = force === undefined ? pop.hidden : force;
+  pop.hidden = !show;
+  btn.setAttribute("aria-expanded", String(show));
+  if (!show) state.filterEditing.clear();
+  if (show) renderFilters();
+  updateFiltersBadge();
+}
+
+function commitUnitIds(filter) {
+  const commits = (state.data && state.data.commits) || [];
+  const byHash = new Map(commits.map((c) => [c.hash, c]));
+  const ids = new Set();
+  for (const hash of filter.values) {
+    const commit = byHash.get(hash);
+    if (commit && Array.isArray(commit.changed_unit_ids)) {
+      for (const id of commit.changed_unit_ids) ids.add(id);
+    }
+  }
+  return ids;
+}
+
 function getFilters() {
   return {
     q: $("search").value.trim().toLowerCase(),
-    kind: $("kind-filter").value,
-    status: $("status-filter").value,
     sort: $("sort-select").value,
   };
 }
 
 function filteredUnits() {
   const f = getFilters();
+  const active = [];
+  for (const filter of state.filters) {
+    if (!filter.enabled || !filter.values.length) continue;
+    if (filter.type === "commit") active.push({ type: "commit", ids: commitUnitIds(filter) });
+    else active.push({ type: filter.type, values: filter.values });
+  }
   return state.units.filter((u) => {
-    if (f.kind !== "all" && u.kind !== f.kind) return false;
-    if (f.status !== "all" && u.status !== f.status) return false;
     if (f.q) {
       const hay = `${u.file}\n${u.anchor}\n${u.text}`.toLowerCase();
       if (!hay.includes(f.q)) return false;
+    }
+    for (const filter of active) {
+      if (filter.type === "kind" && !filter.values.includes(u.kind)) return false;
+      if (filter.type === "status" && !filter.values.includes(u.status)) return false;
+      if (filter.type === "commit" && !filter.ids.has(u.id)) return false;
     }
     return true;
   });
@@ -1388,6 +1685,7 @@ async function load() {
       state.focusedFile = null;
     }
     renderMeta();
+    renderFilters();
     renderTree();
     renderPreview();
   } catch (e) {
@@ -2047,9 +2345,18 @@ function setupResizer(container, resizer, opts) {
 function wireEvents() {
   $("refresh-btn").addEventListener("click", load);
   $("search").addEventListener("input", () => { renderTree(); renderPreview(true); });
-  $("kind-filter").addEventListener("change", () => { renderTree(); renderPreview(true); });
-  $("status-filter").addEventListener("change", () => { renderTree(); renderPreview(true); });
   $("sort-select").addEventListener("change", () => { renderTree(); renderPreview(true); });
+  $("filters-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleFiltersPopover();
+  });
+  $("filters-close-btn").addEventListener("click", () => toggleFiltersPopover(false));
+  for (const btn of document.querySelectorAll("[data-add-filter]")) {
+    btn.addEventListener("click", () => addFilter(btn.dataset.addFilter));
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") toggleFiltersPopover(false);
+  });
   $("select-all").addEventListener("change", (e) => {
     const visible = filteredUnits().filter(isSelectableMainUnit);
     if (e.target.checked) for (const u of visible) state.selected.add(u.id);

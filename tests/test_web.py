@@ -97,6 +97,18 @@ def test_index_served(server: HttpClient):
     assert "import-diff-stats" in text
     assert "import-selection-summary" in text
     assert "mainUnitCharCount" in text
+    assert 'id="filters-btn"' in text
+    assert 'id="filters-popover"' in text
+    assert 'data-add-filter="status"' in text
+    assert 'data-add-filter="kind"' in text
+    assert 'data-add-filter="commit"' in text
+    assert "renderFilters" in text
+    assert "FILTER_TYPES" in text
+    assert "truncateSubject" in text
+    assert "changed_unit_ids" in text
+    assert "filter-card" in text
+    assert "kind-filter" not in text
+    assert "status-filter" not in text
     assert "renderUnitRow(" not in text
     assert "renderImportUnitRow(" not in text
     assert "Превью" in text and "Исходник" in text

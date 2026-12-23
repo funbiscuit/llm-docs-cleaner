@@ -12,6 +12,7 @@ from .bundle import ParsedBundle, parse_bundle, render_bundle
 from .config import Config
 from .files import atomic_write_bytes, read_source, write_source
 from .gitinfo import file_is_dirty, get_git_info
+from .history import collect_commit_history
 from .models import DocstringLayout, JavadocLayout, ServiceError, SourceError, Unit, text_sha256
 from .scanner import scan_workspace
 from .sources import (
@@ -105,12 +106,15 @@ def build_units_payload(config: Config) -> dict:
         )
 
     git = get_git_info(config.root)
+    valid_ids = {u["id"] for u in units_payload}
+    commits = collect_commit_history(config, valid_ids) if git.is_repo else []
     return {
         "root": str(config.root),
         "config_path": str(config.path),
         "state_path": str(config.state_path),
         "units": units_payload,
         "stale": stale,
+        "commits": commits,
         "files": {"seen": scan.files_seen, "with_units": scan.files_with_units},
         "warnings": scan.warnings,
         "git": {

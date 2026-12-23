@@ -6,10 +6,28 @@ import os
 from pathlib import Path
 
 from .config import Config, SourceRule
-from .files import read_source
+from .files import FileEnvelope, SourceFile, read_source
 from .globs import dir_can_be_pruned, match_any
 from .models import ScanResult, SourceError, Unit
 from .sources import extract_docstring_units, extract_javadoc_units, extract_markdown_units
+
+
+def extract_units_for_rule(rule: SourceRule, rel: str, text: str) -> list[Unit]:
+    """Извлекает юниты по правилу из уже прочитанного нормализованного текста."""
+    if rule.type == "markdown":
+        sf = SourceFile(
+            rel_path=rel,
+            abs_path=Path(rel),
+            text=text,
+            envelope=FileEnvelope("utf-8", False, "\n", text.endswith("\n")),
+        )
+        return extract_markdown_units(sf)
+    if rule.type == "javadoc":
+        include_private = bool(rule.options.get("include_private", True))
+        return extract_javadoc_units(rel, text, include_private=include_private)
+    if rule.type == "docstring":
+        return extract_docstring_units(rel, text)
+    return []
 
 
 def discover_files(config: Config) -> list[tuple[SourceRule, list[tuple[str, Path]]]]:
@@ -55,19 +73,11 @@ def scan_workspace(config: Config) -> ScanResult:
     units_by_id: dict[str, Unit] = {}
 
     for rule, files in discover_files(config):
-        include_private = bool(rule.options.get("include_private", True))
         for rel, abs_path in files:
             seen_files.add(rel)
             try:
                 sf = read_source(abs_path, rel)
-                if rule.type == "markdown":
-                    extracted = extract_markdown_units(sf)
-                elif rule.type == "javadoc":
-                    extracted = extract_javadoc_units(rel, sf.text, include_private=include_private)
-                elif rule.type == "docstring":
-                    extracted = extract_docstring_units(rel, sf.text)
-                else:
-                    continue
+                extracted = extract_units_for_rule(rule, rel, sf.text)
             except SourceError as exc:
                 scan.warnings.append(str(exc))
                 continue

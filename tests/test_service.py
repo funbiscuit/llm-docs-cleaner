@@ -42,6 +42,51 @@ def test_scan_payload_statuses_and_meta(sample_ws: Workspace):
     assert detail is not None and detail["id"] == readme["id"]
     assert get_unit_detail(sample_ws.config(), "000000000000") is None
     assert payload["git"]["is_repo"] is False
+    assert payload["commits"] == []
+
+
+def test_commit_history_marks_changed_units_and_order(workspace: Workspace):
+    ws = workspace.setup_default()
+    init_commit = ws.init_git("init")
+    cfg = ws.config()
+    payload1 = build_units_payload(cfg)
+    readme = unit_by_anchor(payload1, "README.md", "")
+    method = unit_by_anchor(payload1, "src/main/java/com/acme/Foo.java", "com.acme.Foo#bar(int)")
+    assert [c["hash"] for c in payload1["commits"]] == [init_commit]
+    assert set(payload1["commits"][0]["changed_unit_ids"]) == {u["id"] for u in payload1["units"]}
+
+    ws.write("README.md", "# Проект\n\nПривет, изменённый мир\n")
+    java = ws.read("src/main/java/com/acme/Foo.java")
+    ws.write(
+        "src/main/java/com/acme/Foo.java",
+        java.replace("     * Метод bar.\n", "     * Метод bar изменён.\n"),
+    )
+    ws.git("add", "-A")
+    ws.git("commit", "-q", "-m", "doc update")
+    doc_commit = ws.git("rev-parse", "HEAD").strip()
+
+    java2 = ws.read("src/main/java/com/acme/Foo.java").replace('return "x";', 'return "y";')
+    ws.write("src/main/java/com/acme/Foo.java", java2)
+    ws.git("add", "-A")
+    ws.git("commit", "-q", "-m", "code only")
+    code_commit = ws.git("rev-parse", "HEAD").strip()
+
+    ws.git("checkout", "-q", "-b", "feature")
+    ws.write("docs/guide.md", "# Руководство\n\nТекст руководства (ветка).\n")
+    ws.git("add", "-A")
+    ws.git("commit", "-q", "-m", "feature doc")
+    feature_commit = ws.git("rev-parse", "HEAD").strip()
+    ws.git("checkout", "-q", "main")
+
+    payload2 = build_units_payload(cfg)
+    commits = payload2["commits"]
+    assert [c["hash"] for c in commits] == [code_commit, doc_commit, init_commit]
+    assert all(c["hash"] != feature_commit for c in commits)
+    assert commits[0]["changed_unit_ids"] == []
+    assert set(commits[1]["changed_unit_ids"]) == {readme["id"], method["id"]}
+    assert commits[1]["subject"] == "doc update"
+    assert commits[1]["hash"].startswith(commits[1]["short"])
+    assert commits[1]["short"]
 
 
 def test_export_creates_bundle_and_state(sample_ws: Workspace):
